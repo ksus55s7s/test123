@@ -1,0 +1,145 @@
+# Docker Compose for Screenipy Multi-Market Stock Screener
+# =========================================================
+# Includes: PostgreSQL, Redis, and Screenipy Application
+# 
+# Quick Start:
+# -----------
+# docker-compose up -d
+#
+# Schnellstart:
+# ------------
+# docker-compose up -d
+
+version: '3.8'
+
+services:
+  # PostgreSQL Database / PostgreSQL-Datenbank
+  postgres:
+    image: postgres:15-alpine
+    container_name: screenipy-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: screenipy
+      POSTGRES_USER: screenipy_user
+      POSTGRES_PASSWORD: screenipy_secure_2026
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./sql/schema_postgresql.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U screenipy_user -d screenipy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - screenipy-network
+
+  # Redis Cache / Redis-Cache
+  redis:
+    image: redis:7-alpine
+    container_name: screenipy-redis
+    restart: unless-stopped
+    command: redis-server --maxmemory 512mb --maxmemory-policy allkeys-lru --save 60 1000
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - screenipy-network
+
+  # Screenipy Application / Screenipy-Anwendung
+  screenipy:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: screenipy-app
+    restart: unless-stopped
+    environment:
+      # Database configuration / Datenbankkonfiguration
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: screenipy
+      POSTGRES_USER: screenipy_user
+      POSTGRES_PASSWORD: screenipy_secure_2026
+      
+      # Redis configuration / Redis-Konfiguration
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      
+      # Application settings / Anwendungseinstellungen
+      PYTHONUNBUFFERED: 1
+      PYTHONPATH: /opt/program/src
+      SCREENIPY_DOCKER: "TRUE"
+      
+      # Default market / Standardmarkt
+      DEFAULT_MARKET: us
+      
+      # Language / Sprache
+      LANGUAGE: en
+    volumes:
+      - ./data:/opt/program/data
+      - ./logs:/opt/program/logs
+      - ./src/config:/opt/program/src/config
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - screenipy-network
+    stdin_open: true
+    tty: true
+    # Uncomment for interactive mode / Für interaktiven Modus auskommentieren
+    # command: ["python", "screenipy.py"]
+    
+    # For specific market / Für spezifischen Markt
+    command: ["python", "screenipy.py", "--market", "us"]
+
+  # Optional: Adminer for database management
+  # Optional: Adminer für Datenbankverwaltung
+  adminer:
+    image: adminer:latest
+    container_name: screenipy-adminer
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    depends_on:
+      - postgres
+    networks:
+      - screenipy-network
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+
+  # Optional: Redis Commander for cache management
+  # Optional: Redis Commander für Cache-Verwaltung
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: screenipy-redis-commander
+    restart: unless-stopped
+    environment:
+      REDIS_HOSTS: local:redis:6379
+    ports:
+      - "8081:8081"
+    depends_on:
+      - redis
+    networks:
+      - screenipy-network
+
+# Volumes for persistent data / Volumes für persistente Daten
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+# Network configuration / Netzwerkkonfiguration
+networks:
+  screenipy-network:
+    driver: bridge
